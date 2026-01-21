@@ -125,15 +125,14 @@
 
 (defn do-bcds [root scenario-str]
   (doseq [[dir fls] (get-excursions root scenario-str)]
-    (let [_  (println [:doing dir])
-          nm (-> fls first :path ename)
-          bcds (apply concat
-                      (for [{:keys [path scenario]} fls]
-                        (let [res (into []
-                                        (tbl/tabdelimited->records (slurp path)
-                                                                   :schema results-schema))]
-                          (bar-chart-data res :scenario scenario))))]
-      (tbl/records->file bcds (io/file-path dir (str "bcd_" nm ".txt"))))))
+      (println [:doing dir])
+      (doseq [{:keys [path scenario]} fls]
+        (let [nm (-> path ename)
+              res (into []
+                        (tbl/tabdelimited->records (slurp path)
+                                                   :schema results-schema))
+              bcd (bar-chart-data res :scenario scenario)]
+          (tbl/records->file bcd (io/file-path dir (str "bcd_" nm ".txt")))))))
 
 (def outflds
   (array-map

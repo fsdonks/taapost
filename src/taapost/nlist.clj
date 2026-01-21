@@ -115,13 +115,13 @@
 
 ;;output format
 
-;;                         Demand Days
-;;                         demand_met
-;;                         excess_met
-;;                         weight
-;;                         dmet_times_weight
-;;                         emet_times_weight X
-;; OML SRC TITLE RA NG AR [comp1 comp2 phase1 phase2 phase3 phase4] Score Excess Demand_Total STR base_supply
+;;Demand Days
+;;demand_met
+;;excess_met
+;;weight
+;;dmet_times_weight
+;;emet_times_weight X
+;;OML SRC TITLE RA NG AR [comp1 comp2 phase1 phase2 phase3 phase4] Score Excess Demand_Total STR base_supply
 
 ;; combined
 ;; OML SRC2 TITLE RA Qty Most Stressed Score Excess STR
