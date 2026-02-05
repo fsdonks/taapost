@@ -430,13 +430,13 @@
 ;;given a dataset (subgroup) of a single scenario's SRC score data,
 ;;we apply isotonic regression to smooth the original score.
 (defn smooth-scores [d]
-  (-> d
-      (tc/order-by [:AC] :asc)
-      (tc/add-column :ScoreRaw (d :Score))
-      (tc/add-or-replace-column :Score (->> (vec (d :Score))
-                                            iso/iso))
-      add-bias
-      (tc/order-by [:AC] :desc)))
+  (let [d       (tc/order-by [:AC] :asc)]
+    (-> d
+        (tc/add-column :ScoreRaw (d :Score))
+        (tc/add-or-replace-column :Score (->> (vec (d :Score))
+                                              iso/iso))
+        add-bias
+        (tc/order-by [:AC] :desc))))
 
 ;;I think instead of replacing the scores, we just add a couple of columns.
 ;;We want a 2d index, of {SRC {AC LowerScore}}
