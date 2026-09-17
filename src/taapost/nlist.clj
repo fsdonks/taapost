@@ -380,9 +380,9 @@
     (-> ds
         (tc/select-columns cnames))))
 
-;;consistent sorting critera for datasets.
+;;consistent sorting critera for datasets.we add AC here, curious.
 (defn order-scores [d]
-  (tc/order-by d [:RemainingScore :RemainingExcess] :desc))
+  (tc/order-by d [:RemainingScore :RemainingExcess :AC] :desc))
 
 ;;take a dataset with both scenarios, consolidate s.t. there is only 1 record for
 ;;each [SRC AC RC NG] mixture, which is the "most stressful", drop the intermediate
@@ -411,31 +411,35 @@
                                    (name x)))))]
     (tc/rename-columns d (zipmap (tc/column-names d) cnames))))
 
-;;we add a little bias into the ordered resulting score to ensure
-;;we have decreasing scores by AC compo.
-;;This lets us bake some order into the isotonic regression, where
-;;we may end up with duplicate values.  Having a little noise shouldn't
-;;affect the spirit of the result, but it helps us order things.
-;;More importantly, we document the bias so the smoothed score can
-;;be inferred if one is so inclined.
 
-(defn add-bias [d]
-  (let [scores     (d :Score)
-        bias       (mapv #(* % 0.001) (range 0 (count scores)))
-        new-scores (dfn/+ scores bias)]
-    (-> d
-        (tc/add-or-replace-columns {:Score new-scores
-                                    :Bias  bias}))))
+;;Remove bias computation.
+;;Should we add excess smoothing here?
+(defn mono-increasing [xs]
+  (reduce (fn [l r]
+            (if(<= 1 r)
+              r
+              (reduced nil))) xs))
 
 ;;given a dataset (subgroup) of a single scenario's SRC score data,
 ;;we apply isotonic regression to smooth the original score.
+;;we'll check for non-monotonicity of Score and Excess.
+;;If they aren't monotone, then we smooth them.
 (defn smooth-scores [d]
-  (let [d       (tc/order-by [:AC] :asc)]
+  (let [d (tc/order-by d [:AC] :asc)
+        oldscore (d :Score)
+        oldexcess (d :Excess)
+        score (if (not (mono-increasing oldscore))
+                (->> oldscore vec iso/iso)
+                oldscore)
+        excess (if (not (mono-increasing oldexcess))
+                 (->> oldexcess vec iso/iso)
+                 oldexcess)]
     (-> d
-        (tc/add-column :ScoreRaw (d :Score))
-        (tc/add-or-replace-column :Score (->> (vec (d :Score))
-                                              iso/iso))
-        add-bias
+        (tc/add-column :ScoreRaw oldscore)
+        (tc/add-column :ExcessRaw oldexcess)
+        (tc/add-or-replace-column :Score score)
+        (tc/add-or-replace-column :Excess excess)
+        ;;we used to add-bias here, but removed it.
         (tc/order-by [:AC] :desc))))
 
 ;;I think instead of replacing the scores, we just add a couple of columns.
@@ -469,55 +473,80 @@
 ;;Right now, we focus on AC cuts....
 ;;It's possible there's no AC to begin with....so we only have 1
 
+;;ensure we have no global non-monotinicity in score.
+;;In this case, Score is smoothed.
+;;Remaining is a function of the smoothed score.
+
+(defn mono-score-decreasing [data]
+  (let [r (atom 0)]
+    (->> data
+         :RemainingScore
+         (reduce (fn [l r]
+                   (swap! r inc)
+                   (if (>= 1 r) r (reduced {:bad-row @r})))
+                 (first data))
+         :bad-row)))
+
 (defn non-mono-SRCs [d]
-  (->> (for [[{:keys [SRC]} data] (tc/group-by d [:SRC] {:result-type :as-map})]
-         (when-not (->> data
-                        :Score
-                        (reduce (fn [l r] (if (>= l r) r (reduced false))) (first d))
-                        boolean)
+  (->> (for [[{:keys [SRC]} data] (tc/group-by d [:SRC] {:result-type
+                                                         :as-map})]
+         (when-not (mono-score-decreasing data)
            SRC))
        vec))
 
 ;;sanity check to ensure we're not producing counter intuitive results.
 (defn mono-check [d]
-  (let [srcs (non-mono-SRCs d)]
-    (if (empty? srcs) d
-        (do (println [:WARNING "Non Montonic Scores Detected!" {:SRCs srcs}])
-            d))))
+  (let [srcs (non-mono-SRCs d)
+        bad-row (mono-score-decreasing d)]
+    (cond bad-row
+          (do (println [:WARNING "Non Mon0tonic Score Detected Globally!"
+                        {:bad-row bad-row}])
+              d)
+          (not (empty? srcs))
+          (do (println [:WARNING "Non Monotonic Scores Detected!" {:SRCs
+                                                                  srcs}])
+              d)
+          :else d)))
 
-;;We want to handle our smoothing/offset/
-(defn make-one-n [results-map m4-workbooks out-root phase-weights one-n-name src-title-str-path {:keys [smooth aggregate] :as opts}]
-  (let [title-strength (some-> src-title-str-path u/as-dataset) ;;for now...
-        peaks          (m4books->peak-lookup m4-workbooks)  ;;we just need the demand records for each result....
-        consolidated   (binding [*aggregate* (or aggregate *aggregate*)]
-                         (->> (for [[k path] results-map]
-                                (let [in           (-> path u/as-dataset)
-                                      scores       (-> in (compute-scores phase-weights title-strength))
-                                      wide         (-> scores
-                                                       (spread-metrics phase-weights)
-                                                       (tc/add-columns {:Scenario k})
-                                                       smooth-and-drop-scores)]
-                                  wide))
-                              (apply tc/concat)))
+;;We want to handle our smoothing/offset
+;;We patch this to move rounding before sorting criteria.
+(defn make-one-n [results-map m4-workbooks out-root phase-weights
+                  one-n-name src-title-str-path
+                  {:keys [smooth aggregate] :as opts}]
+  (let [title-strength (some-> src-title-str-path u/as-dataset) ;;for now ...
+        peaks (m4books->peak-lookup m4-workbooks) ;;we just need the demand records for each result ....
+        consolidated (binding [*aggregate* (or aggregate *aggregate*)]
+                       (->> (for [[k path] results-map]
+                              (let [in     (-> path u/as-dataset)
+                                    scores (-> in (compute-scores
+                                                   phase-weights title-strength))
+                                    wide   (-> scores
+                                               (spread-metrics phase-weights)
+                                               (tc/add-columns {:Scenario k})
+                                               smooth-and-drop-scores)]
+                                wide))
+                            (apply tc/concat)))
         scenarios (keys results-map) ;;same as Scenario field.
-        combined  (-> consolidated
-                      (tc/map-rows (fn [{:keys [SRC]}]
-                                     (let [{:keys [Scenario Peak]} (peaks SRC)]
-                                       {:Peak Peak
-                                        :Most-Stressful Scenario})))
-                      combine
-                      (tc/rename-columns name)
-                      round-cols
-                      mono-check)]
+        combined (-> consolidated
+                     (tc/map-rows (fn [{:keys [SRC]}]
+                                    (let [{:keys [Scenario Peak]}
+                                             (peaks SRC)]
+                                      {:Peak Peak
+                                       :Most-Stressful Scenario})))
+                     round-cols ;;MOVED HERE TO PRECEED ORDERING.
+                     combine
+                     (tc/rename-columns name)
+                     mono-check)]
     (->> (for [s scenarios]
            [s (-> consolidated
                   (tc/select-rows (fn [{:keys [Scenario]}] (= Scenario s)))
+                  round-cols ;;MOVED HERE TO PRECEED ORDERING.
                   order-scores
                   simple-names
-                  round-cols
                   mono-check)])
          (into {:Combined combined})
-         (xl/tables->xlsx (io/file-path out-root (str one-n-name ".xlsx"))))))
+         (xl/tables->xlsx (io/file-path out-root (str one-n-name
+                                                      ".xlsx"))))))
 
 (comment
   (def dt (-> (io/file-path "~/repos/make-one-to-n/resources/results.txt")

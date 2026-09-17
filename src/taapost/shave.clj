@@ -564,19 +564,23 @@
   ([data {:keys [title subtitle root] :as opts}]
    (let [root (or root "charts/branch-agg")
          branches (agg-branch-data data)]
-     (doseq [[{:keys [phase]}  br-data] (tc/group-by branches  [:phase] {:result-type :as-map})]
+     (doseq [[{:keys [phase]} br-data]
+             (tc/group-by branches [:phase] {:result-type :as-map})]
        (let [target (io/file-path root (str phase ".jpg"))]
          (println [:emitting target])
          (io/make-file! target)
-         (emit-agg-bars (->   br-data pivot-trend u/records vec)
-                    target
-                    :title    (str "All Branches" "-" title )
-                    :subtitle (case phase
-                                "comp1" "Campaigning"
-                                subtitle))))))
-  ([data] (emit-agg-branch-charts data {:title "Aggregated Modeling Results as Percentages of Demand"
-                                        :subtitle ""})))
-
+         (emit-agg-bars
+          (-> br-data pivot-trend u/records vec)
+          target
+          :title (str "All Branches" "-" title)
+          :subtitle (or (and (not (empty? subtitle))
+                             subtitle)
+                        (case phase
+                          "comp1" "Campaigning"
+                          "Conflict")))))))
+  ([data] (emit-agg-branch-charts data
+                                  {:title "Aggregated Modeling Results as Percentages of Demand"
+                                   :subtitle ""})))
 
 ;;legacy bar chart data conversion
 ;;================================
