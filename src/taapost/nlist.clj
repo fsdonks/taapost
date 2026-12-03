@@ -220,7 +220,8 @@
        load-results
        (tc/select-rows (fn [{:keys [AC NG RC]}] (> (+ AC NG RC) 0)))
        by-phase-percentages
-       (u/map-columns* :weight     [:phase] phase-weights
+       (u/map-columns* :weight     [:phase] (fn [x] (or (phase-weights x)
+                                                        (throw (ex-info "missing phase!" {:in x :weights phase-weights}))))
                        :d-weighted [:demand-met :weight]  *
                        :e-weighted [:excess-met :weight]  *)
        (tc/select-columns
