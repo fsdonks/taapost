@@ -142,15 +142,19 @@
                         :RAExcess  [:AC-deployable]    identity
                         :RCExcess  [:NG-deployable :RC-deployable] dfn/+
                         :UnmetDemand [:RAFill :RCFill :Demand] normalized))))
-
+;;TODO: only adjust demand if we're in phase3, comp is unaffected.
 ;;ported from the goof shave chart stuff...
-(defn adjust-demand [{:keys [UnmetPercent  RCunavailpercent]}]
-  (let [overlap (if (<= UnmetPercent RCunavailpercent)
-                  UnmetPercent
-                  RCunavailpercent)]
-    {:UnmetOverlapPercent       overlap
-     :UnmetPercent     (- UnmetPercent overlap)
-     :RCunavailpercent (- RCunavailpercent overlap)}))
+(defn adjust-demand [{:keys [UnmetPercent  RCunavailpercent phase]}]
+  (if (not= phase "phase3")
+    {:UnmetOverlapPercent       0.0
+     :UnmetPercent     UnmetPercent
+     :RCunavailpercent RCunavailpercent}
+    (let [overlap (if (<= UnmetPercent RCunavailpercent)
+                    UnmetPercent
+                    RCunavailpercent)]
+      {:UnmetOverlapPercent       overlap
+       :UnmetPercent     (- UnmetPercent overlap)
+       :RCunavailpercent (- RCunavailpercent overlap)})))
 
 ;;how different is this to the BCD scripts?
 ;;fat is supposed to refer to bar width, which was controlled
@@ -247,6 +251,12 @@
                       :DemandMet   [:Totalpercent] (fn [e] (str "Demand Met: "
                                                                 (format "%.0f" (* e 100)) "%")))))
 
+;;we can refine our pivot trend.
+;;we have 2 new trends now, with additional colors.
+;;primary criterion is:
+;;fill < 100 ->
+;;      overlap >= 0 and excess = 0
+
 ;;We can move these elsewhere...
 ;;per https://groups.google.com/g/vega-js/c/_3JwxvraWCQ/m/WGERWhqfBgAJ
 ;;we can get fill patterns in.
@@ -319,6 +329,73 @@
 ;;as if they were just local variables.  We can then change aesthetic features
 ;;programmatically (like bard width and spacing) just using clojure data structure
 ;;transformations (maps and vectors).
+(def shave-pat
+  {:data {},
+   :title {:text  "Aviation-Aggregated modeling Results as Percentages of Demand"
+           :fontSize 28
+           :subtitle "Conflict-Phase 3 Most Stressful Scenario"
+           :subtitleFontSize 20}
+   :config {:background "lightgrey"}
+   :height 700
+   :width 1500
+   :autosize {:type "fit"
+              :contains "padding"}
+   ;;compute variable widths....
+   :params [{:name "barwidth"   :value 20} ;;translate to 10 halfwidth...
+            {:name "txt1offset" :value 15}
+            {:name "txt2offset" :value 25}]
+   :encoding
+   {:x {:type "nominal", :field "TITLE" #_"SRC"
+        :axis {:labels false :title nil}}
+    :y {:type "quantitative", :aggregate "sum", :field "value", :stack "zero"
+        :title "%Demand"
+        :scale {:domain  [0.0 2.5]}
+        :axis {:format ".0%" :labelFontSize 16
+               :titleFontSize 16
+               :values (vec (range 0.0 2.6 0.25))}}},
+   :layer
+   [{:mark {:type "bar" :binSpacing 22  :width {:expr "barwidth"}
+            :clip true :stroke "black"},
+     :encoding {:color {:type "nominal", :field "trend"
+                        :legend {:direction "horizontal" :orient "bottom"
+                                 :labelExpr labelexpr
+                                 :labelLimit 0
+                                 :title ""}
+                        :scale {:domain [:RApercent :RCpercent :UnmetOverlapPercent :UnmetPercent :RCunavailpercent]
+                                :range  ["#bdd7ee" "#c6e0b4"  "url(#yellow-crosshatch)" "#ffffb2" "white"]}}
+                :order {:field :color-order}}}
+    ;;title
+    {:mark {:type "text", :color "black", :dy {:expr "txt1offset"}, :dx 0 :angle -90 :align "left"},
+     :encoding
+     {;;:detail {:type "nominal", :field "TITLE"},
+      :text    {:type "nominal", :field "TITLE"}
+      :y  {:datum 0}}}
+    ;;str
+    {:mark {:type "text", :color "black", :dy {:expr "txt2offset"} , :dx 0 :angle -90 :align "left"},
+     :encoding
+     {;:detail {:type "nominal", :field "variety"},
+      :text    {:type "nominal", :field "PaxLabel"}
+      :y  {:datum 0}}}
+    ;;demand met
+    {:mark {:type "text", :color "black", :dy {:expr "txt1offset"} , :dx 0 :angle -90 :align "left"},
+     :encoding
+     {;;:detail {:type "nominal", :field "TITLE"},
+      :text    {:type "nominal", :field "DemandMet"}
+      :y  {:datum 1.5}}}
+    ;;rule.
+    {:mark "rule"
+     :encoding {:x nil ;;this works but I'm not happy.
+                :y {:datum 1.0}
+                :color {:value "red"}}}
+    ]})
+
+(comment
+  (oz/view! (-> bcd2
+                (tc/select-rows (fn [{:keys [phase]}] (= phase "phase3")))
+                (branch-charts {:title "Aggregated Modeling Results as Percentages of Demand"
+                                :subtitle "Conflict-Phase 3 Most Stressful Scenario"})))
+  )
+#_
 (def shave-pat
   {:data {},
    :title {:text  "Aviation-Aggregated modeling Results as Percentages of Demand"
@@ -490,7 +567,7 @@
                  (customize-spec data :title title :subtitle subtitle :keyfn :BRANCH))]
     [:div {:style {:width "100%"}}
      [:vega-lite  spec  { :renderer :svg}]]))
-
+;;TODO: we need to be selective about adjustment if we're not in phase3.
 ;;assuming we already have max results from our barchart data....
 (defn agg-branch-charts
   ([data {:keys [title subtitle] :as opts}]
@@ -643,12 +720,15 @@
   (def unit-detail (read-unit-detail (io/file-path "~/SRC_STR_BRANCH.xlsx") #_"../make-one-to-n/resources/SRC_BASELINE.xlsx"))
 
   (def ph3 (phase-data dt unit-detail "phase3"))
+  (def ph1 (phase-data dt unit-detail "phase1"))
 
-  (render-bars  (->  ph3 pivot-trend records vec)
+  (render-bars  (->  ph3 pivot-trend u/records vec)
                 :title "Aviation-Aggregated modeling Results as Percentages of Demand"
                 :subtitle "Conflict-Phase 3 Most Stressful Scenario")
 
   (oz/view! (->  ph3 branch-charts))
+  (oz/view! (->  ph1 branch-charts))
+
 
   ;;actual rendering.
   ;;basic pipeline for munging legacy barchart data and turning it into shave charts.
