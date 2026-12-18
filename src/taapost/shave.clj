@@ -344,9 +344,12 @@
    :params [{:name "barwidth"   :value 20} ;;translate to 10 halfwidth...
             {:name "txt1offset" :value 15}
             {:name "txt2offset" :value 25}]
+   ;:transform [{:calculate "datum.RApercent + datum.RCpercent" :as "fill"}]
    :encoding
-   {:x {:type "nominal", :field "TITLE" #_"SRC"
-        :axis {:labels false :title nil}}
+   {:x {:type "nominal", :field "TITLE"
+        :axis {:labels false :title nil}
+        :sort {:field "Totalpercent" :op "min"} ;;have to add min to aggregate...
+        }
     :y {:type "quantitative", :aggregate "sum", :field "value", :stack "zero"
         :title "%Demand"
         :scale {:domain  [0.0 2.5]}
@@ -395,6 +398,7 @@
                 (branch-charts {:title "Aggregated Modeling Results as Percentages of Demand"
                                 :subtitle "Conflict-Phase 3 Most Stressful Scenario"})))
   )
+;;legacy shavechart.
 #_
 (def shave-pat
   {:data {},
@@ -711,7 +715,6 @@
       max-by-scenario))
 
 (comment
-  
   ;;sample data
   (def dt
     (tc/dataset "../make-one-to-n/resources/results_no_truncation.txt"
@@ -771,6 +774,10 @@
                 (agg-branch-charts {:title "Aggregated Modeling Results as Percentages of Demand"
                                     :subtitle "Most Stressful Scenario By Branch"})))
 
+  (def av (tc/select-rows bcd2
+                          (fn [{:keys [phase BRANCH]}] (and (= phase "phase3") (= BRANCH "Aviation")))))
+  (def avp (->  av pivot-trend u/records vec))
+  (render-bars avp)
   ;;emission example.
   (-> bcd2
       (tc/select-rows

@@ -11,7 +11,7 @@
                  [org.dhatim/fastexcel-reader "0.12.8" :exclusions [org.apache.poi/poi-ooxml org.apache.commons/commons-compress]]
                  ;;needed for docjure....
                  [commons-io/commons-io "2.11.0"]
-                 [roz/roz  "b88bc3617d467254f37c4914c91b41aab734f0cb"
+                 [roz/roz  "1f0953fd859b4b50c5d9755bd9ee092ec2dd82c5" #_"b88bc3617d467254f37c4914c91b41aab734f0cb"
                   :exclusions [com.taoennso/timbre com.taoennso/encore]]
                  ;[org.scicloj/tableplot "1-beta9.1"]
                  [org.clojure/tools.reader "1.3.6"]
